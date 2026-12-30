@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Firstcut</title>
+    <meta name="description" content="Turn a written scene into a short video with open models on Hugging Face.">
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#161616">
+    <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+    <link rel="preload" href="/static/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/static/style.css">
+    <script type="application/json" id="page-data">{{ page | tojson }}</script>
+    <script type="module" src="/static/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <h1><span class="dot" aria-hidden="true"></span>Firstcut</h1>
+      <button type="button" class="quiet" id="connect">Connect Hugging Face</button>
+    </header>
+
+    <main>
+      <div class="studio">
+        <section id="stage" aria-label="Video">
+          <div class="screen">
+            <div id="idle" class="frame" data-aspect="16:9"><p>Your video will play here.</p></div>
+
+            <div id="working" class="message" hidden>
+              <p id="working-label" class="big" role="status"></p>
+              <div id="bar" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100"><div></div></div>
+              <p class="dim"><span id="elapsed">0:00</span> so far. Keep this tab open, closing it cancels the video.</p>
+              <button type="button" class="on-dark" id="cancel">Cancel</button>
+            </div>
+
+            <div id="error" class="message" role="alert" hidden>
+              <p id="error-text"></p>
+              <button type="button" class="on-dark" id="error-access">Change access</button>
+            </div>
+
+            <video id="player" controls autoplay loop playsinline hidden></video>
+          </div>
+
+          <p id="notice" class="note" role="status" hidden></p>
+
+          <div id="details" hidden>
+            <div>
+              <p id="clip-prompt"></p>
+              <p id="clip-meta" class="note"></p>
+            </div>
+            <div class="actions">
+              <button type="button" class="quiet" id="reuse">Reuse settings</button>
+              <button type="button" id="download">Download</button>
+            </div>
+          </div>
+        </section>
+
+        <form id="composer">
+          <div>
+            <label for="prompt" class="lead">Describe your scene</label>
+            <textarea id="prompt" maxlength="{{ max_prompt }}" placeholder="Who or what is in it, what happens, how the camera moves, the light"></textarea>
+            <p class="examples note">
+              Try
+              <button type="button" class="link" data-example="A red fox trots through a snowy pine forest at dawn, breath misting in the cold air. Low tracking shot, soft golden light between the trees, snow crunching underfoot.">Fox in snow</button>
+              <button type="button" class="link" data-example="Slow dolly through a rainy night market. Steam rises from food stalls, lanterns reflect in puddles, a cook tosses noodles in a flaming wok. Shallow depth of field.">Night market</button>
+              <button type="button" class="link" data-example="Stop-motion animation of a paper boat sailing across a sea of folded blue paper waves, handmade texture, gentle rocking, warm studio light.">Paper boat</button>
+            </p>
+          </div>
+
+          <div>
+            <label for="model">Model</label>
+            <select id="model" aria-describedby="model-note">
+              {% for m in page.models %}<option value="{{ m.id }}">{{ m.name }}</option>
+              {% endfor %}
+            </select>
+            <p id="model-note" class="note">{{ page.models[0].summary }}</p>
+          </div>
+
+          <fieldset>
+            <legend>Shape</legend>
+            <div class="shapes">
+              {% for a in aspects %}
+              <label>
+                <input type="radio" name="aspect" value="{{ a }}" {% if loop.first %}checked{% endif %}>
+                <span class="shape" data-aspect="{{ a }}" aria-hidden="true"></span>{{ a }}
+              </label>
+              {% endfor %}
+            </div>
+          </fieldset>
+
+          <div>
+            <div class="row"><label for="duration">Length</label><output id="duration-value" for="duration"></output></div>
+            <input type="range" id="duration">
+          </div>
+
+          <details>
+            <summary>More settings</summary>
+            <div class="more">
+              <div id="steps-field" hidden>
+                <div class="row"><label for="steps">Detail steps</label><output id="steps-value" for="steps"></output></div>
+                <input type="range" id="steps">
+              </div>
+              <div id="negative-field" hidden>
+                <label for="negative">Avoid</label>
+                <input type="text" id="negative" maxlength="{{ max_prompt }}" placeholder="blurry, distorted, text">
+              </div>
+              <div>
+                <label for="seed">Seed</label>
+                <input type="number" id="seed" min="0" max="{{ page.maxSeed }}" step="1" inputmode="numeric" placeholder="Random" aria-describedby="seed-note">
+                <p id="seed-note" class="note">Reuse a number to get the same video again.</p>
+              </div>
+            </div>
+          </details>
+
+          <div>
+            <button id="generate" class="wide">Generate video</button>
+            <p id="cost" class="note"></p>
+          </div>
+        </form>
+      </div>
+
+      <section id="gallery" aria-labelledby="gallery-title" hidden>
+        <h2 id="gallery-title">Your videos</h2>
+        <p class="note">Saved in this browser only. Download the ones you want to keep.</p>
+        <ul></ul>
+      </section>
+    </main>
+
+    <template id="clip-template">
+      <li>
+        <button type="button" class="thumb"><video muted playsinline preload="auto" tabindex="-1"></video></button>
+        <p></p>
+        <button type="button" class="link">Delete</button>
+      </li>
+    </template>
+
+    <dialog id="access" aria-labelledby="access-title">
+      <form novalidate>
+        <h2 id="access-title">Connect Hugging Face</h2>
+        <fieldset {% if not shared %}hidden{% endif %}>
+          <legend class="sr-only">How to connect</legend>
+          <label class="check"><input type="radio" name="mode" value="own" checked> Use my own token</label>
+          <label class="check"><input type="radio" name="mode" value="shared"> I have an access code for this site</label>
+        </fieldset>
+        <p id="own-help" class="soft">
+          A free account is enough.
+          <a href="https://huggingface.co/settings/tokens/new?tokenType=read" target="_blank" rel="noreferrer">Create a read token</a>
+          and paste it here. This site passes it to Hugging Face to make your videos and doesn't store it.
+        </p>
+        <div>
+          <label for="secret" id="secret-label">Token</label>
+          <input type="password" id="secret" autocomplete="off" spellcheck="false" placeholder="hf_..." aria-describedby="secret-problem">
+          <p id="secret-problem" class="note bad" role="alert"></p>
+          <label class="check"><input type="checkbox" id="remember"> Remember on this device</label>
+        </div>
+        <div class="actions">
+          <button type="button" class="quiet push" id="disconnect" hidden>Disconnect</button>
+          <button type="button" class="quiet" id="close-access">Close</button>
+          <button id="save-access">Connect</button>
+        </div>
+      </form>
+    </dialog>
+
+    <noscript><p class="noscript">Turn on JavaScript to make videos.</p></noscript>
+  </body>
+</html>
